@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/goal 链路逆向</title>
+<style>
+  :root{
+    --paper:#f5f0e6;
+    --paper-2:#efe8d9;
+    --card:#fbf7ee;
+    --ink:#2c2620;
+    --ink-soft:#5b5247;
+    --ink-faint:#8a7f6f;
+    --rule:#ddd2bd;
+    --rule-soft:#e7ddca;
+    --clay:#9d5a3c;          /* 主强调色 */
+    --slate:#4a6168;         /* 次强调色（loopback / insight 边线）*/
+    --tag-ok-bg:#e3e8da;     --tag-ok-fg:#4f6043;
+    --tag-diff-bg:#efe2cc;   --tag-diff-fg:#8a6230;
+    --tag-no-bg:#e4e0d6;     --tag-no-fg:#6f6557;
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --serif:"Songti SC","Source Han Serif SC","STSong",Georgia,"Times New Roman",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:var(--sans);font-size:16px;line-height:1.75;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:860px;margin:0 auto;padding:64px 28px 120px}
+  h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.3;color:var(--ink)}
+  h1{font-size:32px;margin:0 0 10px;letter-spacing:.5px}
+  h2{font-size:23px;margin:64px 0 6px;padding-bottom:8px;border-bottom:1px solid var(--rule)}
+  h3{font-size:18px;margin:32px 0 4px}
+  p{margin:14px 0}
+  a{color:var(--clay)}
+  code{font-family:var(--mono);font-size:.86em;background:var(--paper-2);
+    padding:1px 5px;border-radius:3px;color:#5c4332}
+  strong{font-weight:650}
+  .lede{font-size:17px;color:var(--ink-soft);margin:18px 0 6px}
+  .meta{font-size:13px;color:var(--ink-faint);font-family:var(--mono);
+    margin-top:22px;padding-top:14px;border-top:1px solid var(--rule-soft)}
+  .kicker{font-family:var(--mono);font-size:12px;letter-spacing:2px;
+    color:var(--clay);margin:0 0 14px}
+  .section-note{font-size:14px;color:var(--ink-faint);margin:6px 0 22px}
+
+  /* ---- 来源分层标 ---- */
+  .src{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.5px;
+    padding:1px 7px;border-radius:10px;white-space:nowrap;vertical-align:middle}
+  .src.off{background:var(--tag-ok-bg);color:var(--tag-ok-fg)}
+  .src.obs{background:#dce3e5;color:#3f565c}
+  .src.inf{background:var(--tag-diff-bg);color:var(--tag-diff-fg)}
+  .legend{display:flex;flex-wrap:wrap;gap:10px 26px;background:var(--card);
+    border:1px solid var(--rule);border-radius:8px;padding:14px 20px;margin:20px 0 6px;
+    font-size:13px;color:var(--ink-soft)}
+  .legend .item{display:flex;gap:8px;align-items:flex-start;line-height:1.5}
+
+  /* ---- 全景流程 ---- */
+  .flow{margin:30px 0 8px}
+  .step{
+    position:relative;background:var(--card);border:1px solid var(--rule);
+    border-left:3px solid var(--clay);border-radius:7px;
+    padding:16px 20px;display:flex;gap:16px;align-items:flex-start;
+  }
+  .step .n{
+    font-family:var(--serif);font-size:20px;color:var(--clay);
+    flex:0 0 28px;text-align:center;line-height:1.5
+  }
+  .step .body{flex:1;min-width:0}
+  .step .ttl{font-weight:650;font-size:16px}
+  .step .desc{font-size:14px;color:var(--ink-soft);margin-top:3px}
+  .step .who{
+    font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);
+    margin-top:8px;display:inline-block
+  }
+  .arrow{height:26px;display:flex;align-items:center;justify-content:center;color:var(--ink-faint)}
+  .arrow::before{content:"↓";font-size:18px}
+  .loopback{border:1px dashed var(--rule);border-left:3px solid var(--slate);
+    background:var(--paper-2);border-radius:7px;padding:12px 18px;margin:14px 0 0;
+    font-size:13.5px;color:var(--ink-soft)}
+  .loopback b{color:var(--ink)}
+
+  /* ---- 逐层卡片 ---- */
+  .layer{
+    background:var(--card);border:1px solid var(--rule);border-radius:8px;
+    padding:22px 26px;margin:20px 0;
+  }
+  .layer h3{margin-top:0;display:flex;align-items:baseline;gap:10px}
+  .layer h3 .idx{font-family:var(--mono);font-size:13px;color:var(--clay)}
+  dl.kv{display:grid;grid-template-columns:88px 1fr;gap:8px 18px;margin:14px 0 0;font-size:14.5px}
+  dl.kv dt{color:var(--ink-faint);font-family:var(--mono);font-size:12.5px;padding-top:2px}
+  dl.kv dd{margin:0;color:var(--ink-soft)}
+  dl.kv dd b{color:var(--ink);font-weight:600}
+
+  /* ---- trace ---- */
+  .trace{border-left:2px solid var(--rule);margin:24px 0 8px;padding-left:0}
+  .trace .t{position:relative;padding:4px 0 22px 30px}
+  .trace .t::before{
+    content:"";position:absolute;left:-7px;top:9px;width:11px;height:11px;
+    border-radius:50%;background:var(--clay);border:2px solid var(--paper)
+  }
+  .trace .t.bad::before{background:var(--tag-diff-fg)}
+  .trace .t .lab{font-family:var(--mono);font-size:11.5px;color:var(--clay);letter-spacing:1px}
+  .trace .t.bad .lab{color:var(--tag-diff-fg)}
+  .trace .t .txt{font-size:14.5px;color:var(--ink-soft);margin-top:2px}
+  .trace .t .txt b{color:var(--ink)}
+  .quote-q{
+    background:var(--paper-2);border-radius:7px;padding:13px 18px;
+    font-size:14.5px;color:var(--ink);margin:18px 0 6px;font-family:var(--mono)
+  }
+  .quote-q span{font-size:11px;color:var(--ink-faint);
+    display:block;letter-spacing:1px;margin-bottom:6px;font-family:var(--mono)}
+
+  /* ---- 控制环代码 ---- */
+  pre.loop{
+    background:#2c2620;color:#e9e0cf;font-family:var(--mono);font-size:13px;
+    line-height:1.7;padding:20px 22px;border-radius:8px;overflow-x:auto;margin:20px 0
+  }
+  pre.loop .c{color:#9a8f78}
+  pre.loop .k{color:#cf9b6f}
+  table{
+    width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;
+    background:var(--card);border:1px solid var(--rule);border-radius:8px;overflow:hidden
+  }
+  th,td{text-align:left;padding:11px 15px;border-bottom:1px solid var(--rule-soft);
+    vertical-align:top}
+  th{background:var(--paper-2);font-family:var(--mono);font-size:12px;
+    letter-spacing:.5px;color:var(--ink-soft);font-weight:600}
+  tr:last-child td{border-bottom:none}
+  td code{font-size:.84em}
+
+  /* ---- 对照表 ---- */
+  table.cmp td:nth-child(1){width:30%}
+  table.cmp td:nth-child(2){width:32%}
+  .vd{display:inline-block;font-family:var(--mono);font-size:10.5px;
+    letter-spacing:.5px;padding:2px 8px;border-radius:11px;white-space:nowrap}
+  .vd.ok{background:var(--tag-ok-bg);color:var(--tag-ok-fg)}
+  .vd.diff{background:var(--tag-diff-bg);color:var(--tag-diff-fg)}
+  .vd.no{background:var(--tag-no-bg);color:var(--tag-no-fg)}
+  .ba{color:var(--slate);font-weight:600}
+
+  .insight{
+    border:1px solid var(--rule);border-left:3px solid var(--slate);
+    background:var(--card);border-radius:7px;padding:20px 24px;margin:28px 0;
+    font-size:16px;line-height:1.8
+  }
+  .insight .k{font-family:var(--mono);font-size:11px;letter-spacing:2px;
+    color:var(--slate);display:block;margin-bottom:8px}
+
+  ol.tips{margin:16px 0;padding-left:22px;font-size:14.5px;color:var(--ink-soft)}
+  ol.tips li{margin:9px 0;padding-left:4px}
+  ol.tips li b{color:var(--ink)}
+
+  details{background:var(--card);border:1px solid var(--rule);
+    border-radius:8px;padding:4px 22px;margin:20px 0}
+  summary{cursor:pointer;font-family:var(--serif);font-size:17px;
+    font-weight:600;padding:14px 0;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"▸ ";color:var(--clay)}
+  details[open] summary::before{content:"▾ "}
+  dl.gloss{display:grid;grid-template-columns:140px 1fr;gap:9px 18px;
+    margin:6px 0 20px;font-size:14px}
+  dl.gloss dt{font-family:var(--mono);font-size:12.5px;color:var(--clay);font-weight:600}
+  dl.gloss dd{margin:0;color:var(--ink-soft)}
+
+  footer{margin-top:80px;padding-top:20px;border-top:1px solid var(--rule-soft);
+    font-size:12.5px;color:var(--ink-faint);font-family:var(--mono);line-height:1.9}
+
+  @media (max-width:640px){
+    .wrap{padding:40px 18px 80px}
+    h1{font-size:26px}
+    dl.kv,dl.gloss{grid-template-columns:1fr;gap:3px 0}
+    dl.kv dt,dl.gloss dt{padding-top:10px}
+    table.cmp td:nth-child(1),table.cmp td:nth-child(2){width:auto}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p class="kicker">BASE · 内部学习笔记</p>
+  <h1>/goal 链路逆向</h1>
+  <p class="lede">把你天天在用的 <code>/goal</code> 拆开，看它内部那个环到底怎么跑。</p>
+  <p>你已经用 <code>/goal</code> 跑过很多次「设个终态，自己跑到达成」。这篇把它内部那个控制环逆向出来：<b>一个干活的 agent，加一个判它干没干完的 critic，外面套一层薄治理环</b>。下面每一环都标了来源可信度，关键机制用 Claude Code 2.1.143 本体二进制核过。</p>
+
+  <div class="legend">
+    <div class="item"><span class="src off">官方</span><span>来自 Claude Code 内置 <code>/goal</code> 行为规范，或经 2.1.143 本体二进制实证，确定事实。</span></div>
+    <div class="item"><span class="src obs">观察</span><span>我（Claude）在本机多次跑 <code>/goal</code> 的实际行为。</span></div>
+    <div class="item"><span class="src inf">推断 / 写作规范 / 逆向命名</span><span>逆向框架、用户 CLAUDE.md 写作约定，或本文自拟命名，非内置事实。</span></div>
+  </div>
+
+  <p class="meta">全文只讲 <code>/goal</code>，严格分层标注，不把推断当官方。机制层已用 Claude Code 2.1.143 本体二进制（<code>bin/claude.exe</code>）实证。</p>
+
+
+  <h2>一、全景：/goal 是一个控制环</h2>
+  <p class="section-note">它不是一条单向链路，是一个环。一个干活的，一个判的，外面套一个限圈数的。判不过就再转一圈，转够圈数还不过就停下来交还给你。</p>
+
+  <div class="flow">
+    <div class="step">
+      <div class="n">①</div>
+      <div class="body">
+        <div class="ttl">你手写 condition（无解析阶段）</div>
+        <div class="desc">condition 字符串被<b>原样</b>塞进 Stop hook 当评估提示，<code>/goal</code> 内部不拆解。<code>做X 直到 &lt;可量化终态&gt; 不得 &lt;硬约束&gt; 或 N 轮后停</code> 的四要素是<b>你写得好不好的启发</b>（来源：用户 CLAUDE.md《/goal 撰写规范》），不是 <code>/goal</code> 的内部步骤。</div>
+        <div class="who">condition 原样入 hook（二进制实证）· 四要素=写作规范，非内置行为 · 无澄清 Agent 兜底</div>
+      </div>
+    </div>
+    <div class="arrow"></div>
+    <div class="step">
+      <div class="n">②</div>
+      <div class="body">
+        <div class="ttl">actor：主 Agent 干活</div>
+        <div class="desc">就是你正在对话的这个大模型，全套工具（Read/Write/Edit/Bash…）照常跑。它朝终态推进，并把证据（exit code、PASS、数值表）显式打印进对话。</div>
+        <div class="who">复用现成主 Agent，不新建执行体</div>
+      </div>
+    </div>
+    <div class="arrow"></div>
+    <div class="step">
+      <div class="n">③</div>
+      <div class="body">
+        <div class="ttl">verifier：小模型判定</div>
+        <div class="desc">一个小模型（默认 Haiku）<b>只读对话 transcript</b>，不跑命令、不读文件、没有任何工具。它对照 rubric 看：终态达成没？硬约束破没破？输出「达成 / 未达成」。</div>
+        <div class="who">官方：评估器只读 transcript · 纯判定无副作用</div>
+      </div>
+    </div>
+    <div class="arrow"></div>
+    <div class="step">
+      <div class="n">④</div>
+      <div class="body">
+        <div class="ttl">分叉：三个出口（非两个）</div>
+        <div class="desc">evaluator 返回 <code>{ok, reason, impossible}</code>。<b>ok:true</b> → 停，报成功。<b>ok:false 且 impossible:true</b> → <code>/goal</code> <b>自行退环</b>（日志 <code>condition judged impossible</code>），不需任何帽、不需 <code>/goal clear</code>。<b>ok:false 且 impossible:false</b> → 控制权回 actor，转下一圈。harness 侧<b>没有</b>轮数/时间硬帽，<code>或 N 轮后停</code> 只是写进 condition 文本、由 evaluator 自愿兑现的软约定。</div>
+        <div class="who">三出口含 impossible 自停（二进制实证）· 无 harness 帽</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="loopback">
+    <b>↺ 环在哪：</b>④ 判「未达成且 impossible:false」时，控制权回到 ②，actor 带着上一圈的 transcript 继续干，再走 ③④。这条回边就是 <code>/goal</code> 的自治力来源。停下这条回边的真正刹车只有三个：evaluator 判 <code>ok:true</code>、evaluator 判 <code>impossible:true</code>、人工 <code>/goal clear</code>。<b>没有 harness 级轮数/时间帽</b>，<code>或 N 轮后停</code> 不是硬刹车，只在 evaluator 读 transcript 时自愿兑现。<br><b>二进制实证：</b>这条回边的实现是一个<b>会话级 Stop hook</b>（<code>sessionHooksRegistry.add(...,"Stop",...,{type:"prompt"})</code>），它拦截 agent 的「想停」，未达成就把 condition 原样重喂回去续跑，达成后 hook <b>自动清除</b>，无需手动 <code>/goal clear</code>（见第六节）。
+  </div>
+
+
+  <h2>二、逐环节拆解</h2>
+  <p class="section-note">每个环节只问：吃进什么、吐出什么、做什么决策、来源可信度几分。</p>
+
+  <div class="layer">
+    <h3><span class="idx">①</span> 你写 condition（无解析阶段） <span class="src inf">写作规范</span></h3>
+    <dl class="kv">
+      <dt>输入</dt><dd>你写的一行 <code>/goal</code> 条件（≤4000 字符）</dd>
+      <dt>输出</dt><dd>原样字符串。<code>/goal</code> 不拆解，直接当 Stop hook 评估提示（二进制实证：<code>QiH</code> 把 condition 当 <code>{type:"prompt",prompt:H}</code> 注册）</dd>
+      <dt>四要素</dt><dd><b>可量化终态 / 自证方式 / 硬约束 / 轮数·时间帽</b> 是<b>你写得好不好的启发</b>，来源是用户 CLAUDE.md《/goal 撰写规范》，不是 Claude Code 内置行为</dd>
+      <dt>关键点</dt><dd>主观判断（手感 / 审美 / production-ready）评估器测不了，会空转或假完成。必须翻成脚本化数值检查</dd>
+      <dt>前置</dt><dd>需已接受工作区信任；<code>disableAllHooks</code> 时不可用</dd>
+    </dl>
+    <p style="font-size:14px;color:var(--ink-faint);margin:14px 0 0">这一环没有 AI 帮你澄清。验收标准定义权完全在你手上，写糊了后面全糊。</p>
+  </div>
+
+  <div class="layer">
+    <h3><span class="idx">②</span> actor：主 Agent 执行 <span class="src obs">观察</span></h3>
+    <dl class="kv">
+      <dt>输入</dt><dd>rubric + 截至本圈的完整对话 transcript</dd>
+      <dt>输出</dt><dd>新一段 transcript：做了什么、跑了什么、<b>打印出来的证据</b></dd>
+      <dt>决策</dt><dd>这一圈怎么往终态推、调哪些工具</dd>
+      <dt>身份</dt><dd>就是当前主 Agent，大模型 + 全工具，不是另起的小执行体</dd>
+      <dt>关键点</dt><dd>证据必须落进对话里。评估器看不到你的文件系统，「我心里知道做完了」不算数</dd>
+    </dl>
+  </div>
+
+  <div class="layer">
+    <h3><span class="idx">③</span> verifier：transcript-only 判定 <span class="src off">官方</span> <span class="src obs">二进制实证</span></h3>
+    <dl class="kv">
+      <dt>输入</dt><dd>对话 transcript + condition。<b>仅此</b>（系统提示原文：<i>Answer based on transcript evidence only</i>）</dd>
+      <dt>输出</dt><dd>JSON <code>{ok, reason, impossible}</code>：达成/未达成 + 自然语言判词（常带逐条 PASS/FAIL 与原文引用）+ 是否判「物理不可达」</dd>
+      <dt>模型</dt><dd>小模型，默认 <b>Haiku 4.5</b>（二进制实证：<code>H.model ?? PX()</code>，<code>/goal</code> 不传 model）</dd>
+      <dt>能力边界</dt><dd><code>tools:[]</code>，不跑命令、不读文件（二进制实证）。判定是纯函数：transcript ↦ {ok,impossible}</dd>
+      <dt>上下文</dt><dd>transcript 超 0.7×上下文窗会被<b>截断</b>，丢旧消息并注入提示要 evaluator 缺证据就判未达成。长跑时它「只读 transcript」其实是「只读截断后的 transcript」</dd>
+      <dt>判定频次</dt><dd>每次 agent「想停」时判一次（Elys 那次跑出 9 个评估周期为证），频次挂在停止动作上</dd>
+    </dl>
+    <p style="font-size:14px;color:var(--ink-faint);margin:14px 0 0">「评估器只读 transcript、无工具、默认小模型」原标官方，现由 2.1.143 本体二进制直接坐实（系统提示原文 + <code>tools:[]</code> + <code>H.model??PX()</code>）；「每次想停判一次」由本机 4 次实跑（尤其 Elys 那次 9 个评估周期）实证。</p>
+  </div>
+
+  <div class="layer">
+    <h3><span class="idx">④</span> 分叉：三出口（governor 为逆向命名） <span class="src inf">逆向命名</span> <span class="src obs">机制二进制实证</span></h3>
+    <dl class="kv">
+      <dt>输入</dt><dd>verifier 的 <code>{ok, impossible}</code></dd>
+      <dt>三出口</dt><dd><b>ok:true</b> → 停（成功）<br><b>ok:false · impossible:true</b> → 停（<code>/goal</code> 自判不可达退环，日志 <code>condition judged impossible</code>）<br><b>ok:false · impossible:false</b> → 回 actor 续圈</dd>
+      <dt>真刹车</dt><dd>只有上面三条 + 人工 <code>/goal clear</code>。<b>harness 侧无轮数/时间硬帽</b>（二进制实证：求值路径无任何 iteration-limit 判定）</dd>
+      <dt>OR 帽</dt><dd><code>或 N 轮后停</code> <b>不是硬刹车</b>，是写进 condition 文本、由 evaluator 读 transcript 时自愿兑现；评估器即兴把它叫「merciful exit」（Elys 实证，该词非二进制内置）</dd>
+      <dt>失败语义</dt><dd>不达成时：要么 evaluator 判 impossible 自行退环，要么一直续圈到你写的 OR 文本被兑现或你 <code>/goal clear</code>。<b>环本身不换策略自愈</b>，但能靠 impossible 自停</dd>
+    </dl>
+  </div>
+
+
+  <h2>三、跟一次真实 /goal 走一遍</h2>
+  <div class="quote-q"><span>你输入的 /goal</span>修 flaky 测试 直到 npm test 连续 3 次 exit 0（每次贴尾 10 行 + exit code 自证） 不得 改 src/ 外文件 或 8 轮后停</div>
+
+  <div class="trace">
+    <div class="t">
+      <div class="lab">condition 入 hook（无解析）</div>
+      <div class="txt">这行原样进 Stop hook 当评估提示。你心里按四要素读它（终态=<b>npm test 连续 3 次 exit 0</b>；自证=每次贴尾 10 行 + exit code；硬约束=不改 <code>src/</code> 外；OR=8 轮），但 <code>/goal</code> 不拆，evaluator 每次读 transcript 自己对。<span class="src inf">四要素=写作规范</span></div>
+    </div>
+    <div class="t">
+      <div class="lab">圈 1 · actor</div>
+      <div class="txt">读失败用例，改一处，跑 <code>npm test</code>，把尾 10 行 + <code>exit 1</code> 贴进对话。</div>
+    </div>
+    <div class="t">
+      <div class="lab">圈 1 · verifier</div>
+      <div class="txt">读 transcript：只跑了 1 次且 exit 1，<b>未达成</b>；圈数 1 &lt; 8，<b>未到帽</b> → 回 actor。</div>
+    </div>
+    <div class="t">
+      <div class="lab">圈 2 · actor → verifier</div>
+      <div class="txt">再改，<code>npm test</code> 这次 <code>exit 0</code>（达成 1/3）。verifier：要的是<b>连续 3 次</b>，仍 <b>未达成</b> → 续。</div>
+    </div>
+    <div class="t">
+      <div class="lab">圈 3 · actor → verifier</div>
+      <div class="txt">连跑两次都 <code>exit 0</code>，transcript 里凑齐 3 段连续 exit 0。verifier：终态<b>达成</b>，且全程没出现改 <code>src/</code> 外文件，硬约束<b>未破</b> → governor 停，报成功。</div>
+    </div>
+    <div class="t bad">
+      <div class="lab">反例支线</div>
+      <div class="txt">若 actor 一直 <code>exit 1</code>：环不会自己撞「8 轮」硬停（没有 harness 帽）。它停下来要么是 evaluator 读 transcript 看到你写的 <code>或 8 轮后停</code> 文本、自愿判 <code>ok:true</code>（你 Elys 那次的「merciful exit」），要么 evaluator 判 <code>impossible:true</code> 自行退环。两种都把判断交还你，环本身不换策略再战。</div>
+    </div>
+  </div>
+  <p style="font-size:13.5px;color:var(--ink-faint)">注意 verifier 凭的全是「对话里贴出来的字」。同一次修复，如果 actor 忘了把 exit code 打印出来，verifier 就判不了达成，环会空转到撞帽。这就是 rubric「自证方式」必须写死的原因。</p>
+
+
+  <h2>四、为什么 verifier 被刻意「阉割」</h2>
+  <p>把判定环节固定成<b>小模型 + 只读 transcript + 无工具</b>，看着像妥协，其实是三个工程目的叠出来的设计：</p>
+  <table>
+    <tr><th>设计点</th><th>买到了什么</th></tr>
+    <tr><td><b>小模型（Haiku）</b></td><td>判定是高频路径，每圈都判。actor 用大模型干重活，verifier 用小模型做轻判，是 generator-verifier 的标准成本分工，把最频繁的那条边压到最便宜。</td></tr>
+    <tr><td><b>只读 transcript</b></td><td>判定变成纯函数：同样的对话进去，同样的结论出来。可重放、可复核、跨环境一致。它不会因为「自己又跑了一遍发现过了」而误判。</td></tr>
+    <tr><td><b>无工具无副作用</b></td><td>verifier 绝不可能改文件、跑命令、产生新状态。它只能看、不能动，所以永远不会「帮倒忙」把环境搅了再来判。判定与执行物理隔离。</td></tr>
+  </table>
+  <p>合起来还多一层防作弊边界：transcript-only 逼 actor 把证据<b>显式打印出来</b>，人事后能在对话里复核「评估器到底凭哪几行判过的」。代价是验收标准的澄清责任被甩回给写 rubric 的人，这正是那套<b>四要素 / 反模式</b>规范存在的根因，<code>/goal</code> 没有任何自动澄清环节替你把模糊目标翻成机器可判的形式，这件事得你自己在 rubric 里做完。</p>
+
+  <div class="insight">
+    <span class="k">一句话收口</span>
+    <code>/goal</code> ≈ 在一个现成 agent <b>外面</b>套一个「原样 condition + transcript-only critic + impossible/OR 软退出」的治理环。它是开发者工具的一个自治化原语，把「设终态 → 自己跑到达成 → impossible/OR 软退出或交还人」打包成一层薄治理环，套在你已经在用的 agent 外面，只解决一件事：让单个开发者能「设个终态然后走开」。代价是验收标准的澄清责任全压在你身上，写糊了环只会忠实地空转。
+  </div>
+
+
+  <h2>五、实战复盘：你自己 4 次 /goal</h2>
+  <p class="section-note">下面全部来自你本机真实跑过的 4 次 <code>/goal</code>（session 670b174a · 9d8da62e · 63ba9313 · f949a1f0）。这一节把上面的「观察」从体感升级成转写实证，也把前面几节里几条原属「推断」的标坐实了。</p>
+
+  <h3>机制实证</h3>
+  <table>
+    <tr><th>实证信号</th><th>转写证据</th></tr>
+    <tr><td><code>/goal</code> = 会话级 Stop hook</td><td>它拦截 agent 的「想停」，未达成把 condition 原样重喂回去续跑，达成后 hook <b>自动清除</b>，无需手动 <code>/goal clear</code></td></tr>
+    <tr><td>每次「想停」判一次</td><td>判定挂在 agent 的停止动作上。Elys 那次跑出 <b>9 个评估周期</b>（8 次 met=false 各跟一条重喂回去的 condition，1 次 met=true）</td></tr>
+    <tr><td><code>iterations</code> 数的是评估周期</td><td>kanban 美化 83 轮但 iterations=1；Elys 212 轮 iterations=9。它计的是评估周期数，不随对话回合走</td></tr>
+    <tr><td>中间判定与终判结构不同</td><td>中间 met=false 只带 condition + reason；终态 met=true 才带 iterations / durationMs / tokens</td></tr>
+    <tr><td><code>或 N 轮后停</code> 是独立终止触发</td><td>评估器原话把它定性为「merciful exit」，是终止触发，不算成功判据。Elys ② 不可达，靠这条或 evaluator 判 <code>impossible</code> 把环停下来</td></tr>
+    <tr><td>evaluator 有 <code>impossible</code> 自停出口</td><td>输出 schema 是 <code>{ok, reason, impossible}</code>；<code>ok:false &amp;&amp; impossible:true</code> 时 <code>/goal</code> 直接退环（日志 <code>condition judged impossible</code>），无需 OR 帽、无需 <code>/goal clear</code>（2.1.143 二进制实证）</td></tr>
+  </table>
+  <p style="font-size:13.5px;color:var(--ink-faint)">仍未观测：<code>/goal clear</code> 与各别名（stop/off/reset/cancel）、<code>/goal</code> 状态查询的输出格式、与 ScheduleWakeup / autonomous-loop 的联动。这 4 次都由评估器判定自然收尾，没用到这些。</p>
+
+  <h3>4 次都发生了什么</h3>
+  <table>
+    <tr><th>场景</th><th>rubric 写法</th><th>结局</th><th>教训</th></tr>
+    <tr><td>skill 自评</td><td>纯主观（六原则，无终态无帽）</td><td>干净通过</td><td>agent 开工前把主观目标自译成 C1–C5 + GOAL ACHIEVED 闸门，主观也能稳过</td></tr>
+    <tr><td>kanban 美化</td><td>纯主观「还是很丑，直到和最好的设计一致」</td><td>过，但过在 agent 自述 + 自选截图</td><td>没有客观闸门即潜在假完成；你事后把下游 A/B 当「结论无效」撤了</td></tr>
+    <tr><td>Elys 复刻</td><td>四要素写满，终态脚本化 + 硬约束 + 或 25 轮</td><td>到帽停（② 物理不可达，①③ PASS）</td><td>评估器给逐条 PASS/FAIL 带引文判词；OR 帽是唯一让它自停的东西</td></tr>
+    <tr><td>kanban 零先验重跑</td><td>同上一条（为 A/B 可比，故意不改脚本化）</td><td>过，形态同 kanban 美化</td><td>干净 A/B 要换零先验新工作区，别在同 session 开分支</td></tr>
+  </table>
+
+  <h3>两个最该记住的发现</h3>
+  <p><b>一，主观 rubric 会「过」，但过得很虚。</b>kanban 两次评估器都判达成，凭的只是 agent 自己的叙述加它自己挑的截图，没有任何外部客观闸门。这是 <code>/goal</code> 最隐蔽的假完成形态：环跑完了、判过了，质量却没人真验。你自己也察觉到了，所以才回头做零先验重跑想做干净 A/B。</p>
+  <p><b>二，救法是把判据前置。</b>skill 自评的 rubric 同样主观（六条原则），但它干净通过，因为 agent 开工前先把六原则自译成 C1–C5 五条 transcript 可验判据，最后打 <code>GOAL ACHIEVED</code> 闸门。<code>/goal</code> 没有自动澄清环节替你做这步，于是要么你在 rubric 里写死脚本化终态（Elys 的做法），要么让 agent 显式自定可验判据再开工（skill 自评的做法）。</p>
+
+  <h3>使用建议与技巧</h3>
+  <ol class="tips">
+    <li><b>永远带 <code>或 N 轮后停</code>。</b>Elys 那次 ②≤5% 物理不可达，全靠这条 OR 把环停住，没有它环不会自停，会一直烧 token。</li>
+    <li><b>终态尽量脚本化</b>（<code>build exit 0</code> / <code>git clean</code> / pixelmatch 表全 PASS）。评估器对脚本化终态给的是逐条 PASS/FAIL 带引文的判词，最干脆可复核。</li>
+    <li><b>设子目标前先验物理可达性。</b>对着 iOS 原生截图做浏览器复刻还要 pixelmatch≤5%，达不到，白烧了 9 个评估周期、约 17 万 token。</li>
+    <li><b>主观 rubric 会过但很虚。</b>它只过在 agent 自述 + 自选截图，缺客观闸门，属潜在假完成。要么接受这点只拿它当探索，要么上第 5 条。</li>
+    <li><b>主观目标，让 agent 开工前自定 transcript 可验判据。</b>C1–C5 + 终局 <code>GOAL ACHIEVED</code> 闸门，这是 skill 自评那次主观 rubric 仍干净过的原因。</li>
+    <li><b>写 <code>缺信息时停下来问不得猜</code>。</b>Elys 那次 agent 真照做了，物理不可达时给的是 HANDOFF 决策点，没有编造 pixelmatch 表蒙混。</li>
+    <li><b>要做 /goal 对无 /goal 的干净 A/B，换零先验新工作区。</b>同 session 开分支会被先验知识污染，你撤过一次「结论无效」就是这个坑。</li>
+    <li><b>可以中途插话调方向。</b>Elys 跑动中你用普通消息插过话调子代理策略，hook 不会被弄坏，环照常续。</li>
+  </ol>
+
+
+  <details>
+    <summary>术语速查</summary>
+    <dl class="gloss">
+      <dt>/goal</dt><dd>Claude Code 内置命令（v2.1.139+）：给个可量化终态，让 agent 自己跑到达成或撞帽</dd>
+      <dt>rubric</dt><dd>你写的那行 <code>/goal</code> 条件，含终态/自证/约束/帽四要素</dd>
+      <dt>actor</dt><dd>本文对「干活的主 Agent」的称呼（generator-verifier 里的 generator）</dd>
+      <dt>verifier / evaluator</dt><dd>判达成的小模型（默认 Haiku），只读 transcript</dd>
+      <dt>governor</dt><dd>本文对「管分叉与帽的循环控制」的称呼，属逆向命名</dd>
+      <dt>transcript</dt><dd>当前对话记录。verifier 唯一能看的东西</dd>
+      <dt>轮数/时间帽</dt><dd>写进 condition 的 <code>或 N 轮后停</code> 文本，由 evaluator 读 transcript 自愿兑现，<b>非 harness 硬帽</b></dd>
+      <dt>impossible</dt><dd>evaluator 输出里的标志位；判 <code>true</code> 时 <code>/goal</code> 自行退环，是无 OR 帽时的内置自停出口</dd>
+      <dt>/goal clear</dt><dd>人工急停（stop/off/reset/cancel 同义）</dd>
+      <dt>generator-verifier</dt><dd>一个生成、一个验证的经典结构；本文用它套 <code>/goal</code> 这个环</dd>
+    </dl>
+  </details>
+
+  <footer>
+    单文件 · 零外部依赖 · 可直接双击打开<br>
+    分层标注：官方=内置行为规范或 2.1.143 本体二进制实证，观察=本机实跑，推断/写作规范=逆向框架或用户写作约定<br>
+    第五节实战复盘基于本机 4 次真实 /goal：skill自评 / kanban美化 / Elys复刻 / kanban零先验重跑（session 670b174a · 9d8da62e · 63ba9313 · f949a1f0）<br>
+    内容截至 2026-05-18 阅读快照
+  </footer>
+
+</div>
+</body>
+</html>
